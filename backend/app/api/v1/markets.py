@@ -19,7 +19,7 @@ from app.schemas.market import (
     MarketLineRow,
     MarketListResponse,
     MarketResponse,
-    SelectionDetail,
+    SelectionDetail,  # noqa: F401 — exported for schema completeness
 )
 
 log = structlog.get_logger()
@@ -90,37 +90,37 @@ def _sum_resting(selections: list, side_idx: int) -> float:
     return round(sum(float(s.get("stake") or 0) for s in side), 2)
 
 
-def _build_live_response(market: Market, event: Event, px_data: dict) -> MarketLiveResponse:
-    selections = px_data.get("selections", [[], []])
-    raw_market_lines = px_data.get("market_lines", [])
+def _build_live_response_from_px(px_market: dict, event: Event) -> MarketLiveResponse:
+    """Build a MarketLiveResponse purely from ProphetX market data + DB event row.
 
-    # Build sub-market rows from ProphetX market_lines
+    Does not require a DB Market row — the Markets tab is a live view of ProphetX
+    data. total_matched from ProphetX is used as matched_volume.
+    """
+    selections = px_market.get("selections", [[], []])
+    raw_market_lines = px_market.get("market_lines", [])
+
     ml_rows = [_build_market_line_row(ml) for ml in raw_market_lines if isinstance(ml, dict)]
 
-    # If ProphetX returned no market_lines, synthesise one from top-level selections
-    # so the expand/flat logic is consistent downstream
     if not ml_rows:
-        ml_rows = [_build_market_line_row(px_data)]
+        ml_rows = [_build_market_line_row(px_market)]
 
-    # Parent-row line: only populated when there is exactly one sub-market
     parent_line: float | None = None
     if len(ml_rows) == 1 and ml_rows[0].line is not None:
         parent_line = ml_rows[0].line
 
     return MarketLiveResponse(
-        prophetx_market_id=market.prophetx_market_id,
+        prophetx_market_id=str(px_market.get("id", "")),
         sport=event.sport,
         tournament=event.league,
         event_name=event.name,
-        market_name=market.name,
-        market_type=str(px_data.get("type") or "moneyline"),
+        market_name=str(px_market.get("name", "")),
+        market_type=str(px_market.get("type") or "moneyline"),
         status=str(event.prophetx_status or "not_started"),
         line=parent_line,
-        matched_volume=float(market.current_liquidity or 0),
+        matched_volume=float(px_market.get("total_matched") or 0),
         resting_side_a=_sum_resting(selections, 0),
         resting_side_b=_sum_resting(selections, 1),
         overround=_compute_overround(selections),
-        # Only pass sub-rows to the frontend when there are multiple lines to expand into
         market_lines=ml_rows if len(ml_rows) > 1 else [],
     )
 
@@ -129,10 +129,10 @@ def _build_live_response(market: Market, event: Event, px_data: dict) -> MarketL
 
 @router.get("/live", response_model=MarketLiveListResponse, dependencies=[Depends(require_role())])
 async def list_markets_live(session: AsyncSession = Depends(get_async_session)):
-    """Return all markets with live selection/volume data from ProphetX.
+    """Return all markets with live selection/volume data fetched directly from ProphetX.
 
-    Result is cached in Redis for 30 seconds.
-    Falls back to DB-only data (zero resting volume) if ProphetX is unreachable.
+    Markets are sourced from ProphetX (not the DB markets table) using the events
+    already stored in the DB. Result is cached in Redis for 30 seconds.
     """
     redis = await get_redis_client()
 
@@ -141,42 +141,35 @@ async def list_markets_live(session: AsyncSession = Depends(get_async_session)):
     if cached:
         return MarketLiveListResponse(**json.loads(cached))
 
-    # ── fetch DB rows ─────────────────────────────────────────────────────────
-    rows_q = await session.execute(
-        select(Market, Event)
-        .join(Event, Market.event_id == Event.id)
-        .order_by(Event.sport.asc(), Event.league.asc(), Event.name.asc(), Market.name.asc())
+    # ── fetch events from DB ──────────────────────────────────────────────────
+    events_q = await session.execute(
+        select(Event).order_by(Event.sport.asc(), Event.league.asc(), Event.name.asc())
     )
-    rows = rows_q.all()
+    events: list[Event] = events_q.scalars().all()
 
-    if not rows:
+    if not events:
         result = MarketLiveListResponse(total=0, markets=[])
         await redis.setex(LIVE_CACHE_KEY, LIVE_CACHE_TTL, result.model_dump_json())
         return result
 
-    # ── fetch ProphetX selection data ─────────────────────────────────────────
-    px_event_ids = list({event.prophetx_event_id for _, event in rows})
+    # ── fetch markets + selections from ProphetX ──────────────────────────────
+    event_id_map: dict[str, Event] = {e.prophetx_event_id: e for e in events}
+    px_event_ids = list(event_id_map.keys())
 
-    px_market_lookup: dict[str, dict] = {}
+    markets_out: list[MarketLiveResponse] = []
     try:
         async with ProphetXClient() as px:
-            # Batch in groups of 50 to stay within URL length limits
             for i in range(0, len(px_event_ids), 50):
                 batch = px_event_ids[i : i + 50]
                 px_markets = await px.get_markets_with_selections(batch)
-                for m in px_markets:
-                    mid = str(m.get("id", ""))
-                    if mid:
-                        px_market_lookup[mid] = m
+                for px_market in px_markets:
+                    sport_event_id = str(px_market.get("_sport_event_id", ""))
+                    event = event_id_map.get(sport_event_id)
+                    if event is None:
+                        continue
+                    markets_out.append(_build_live_response_from_px(px_market, event))
     except Exception as exc:
         log.error("markets_live_px_fetch_failed", error=str(exc))
-        # Degrade gracefully — resting/overround will be zero/None
-
-    # ── assemble response ─────────────────────────────────────────────────────
-    markets_out: list[MarketLiveResponse] = []
-    for market, event in rows:
-        px_data = px_market_lookup.get(market.prophetx_market_id, {})
-        markets_out.append(_build_live_response(market, event, px_data))
 
     result = MarketLiveListResponse(total=len(markets_out), markets=markets_out)
     await redis.setex(LIVE_CACHE_KEY, LIVE_CACHE_TTL, result.model_dump_json())
