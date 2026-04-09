@@ -117,7 +117,7 @@ def _build_live_response_from_px(px_market: dict, event: Event) -> MarketLiveRes
         market_type=str(px_market.get("type") or "moneyline"),
         status=str(event.prophetx_status or "not_started"),
         line=parent_line,
-        matched_volume=float(px_market.get("total_matched") or 0),
+        matched_volume=float(px_market.get("total_matched") or px_market.get("total_stake") or 0),
         resting_side_a=_sum_resting(selections, 0),
         resting_side_b=_sum_resting(selections, 1),
         overround=_compute_overround(selections),
