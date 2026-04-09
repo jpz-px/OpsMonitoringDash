@@ -158,35 +158,35 @@ function ExpandedRows({ lines }: { lines: MarketLineRow[] }) {
           </TableCell>
           {/* matched volume — blank at sub-row level */}
           <TableCell />
-          {/* side A */}
+          {/* side A / side B combined */}
           <TableCell className="text-xs">
-            {ml.side_a ? (
-              <div className="flex flex-col gap-0.5">
-                <span className="text-zinc-300 font-medium">
-                  {ml.side_a.display_name || ml.side_a.name}
-                </span>
-                <span className="text-zinc-500 font-mono">
-                  {ml.side_a.display_odds || ml.side_a.odds} · {fmt$(ml.side_a.stake)}
-                </span>
-              </div>
-            ) : (
-              <span className="text-zinc-700">—</span>
-            )}
-          </TableCell>
-          {/* side B */}
-          <TableCell className="text-xs">
-            {ml.side_b ? (
-              <div className="flex flex-col gap-0.5">
-                <span className="text-zinc-300 font-medium">
-                  {ml.side_b.display_name || ml.side_b.name}
-                </span>
-                <span className="text-zinc-500 font-mono">
-                  {ml.side_b.display_odds || ml.side_b.odds} · {fmt$(ml.side_b.stake)}
-                </span>
-              </div>
-            ) : (
-              <span className="text-zinc-700">—</span>
-            )}
+            <div className="flex items-start gap-3">
+              {ml.side_a ? (
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-zinc-300 font-medium">
+                    {ml.side_a.display_name || ml.side_a.name}
+                  </span>
+                  <span className="text-zinc-500 font-mono">
+                    {ml.side_a.display_odds || ml.side_a.odds} · {fmt$(ml.side_a.stake)}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-zinc-700">—</span>
+              )}
+              <span className="text-zinc-700 mt-0.5">/</span>
+              {ml.side_b ? (
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-zinc-300 font-medium">
+                    {ml.side_b.display_name || ml.side_b.name}
+                  </span>
+                  <span className="text-zinc-500 font-mono">
+                    {ml.side_b.display_odds || ml.side_b.odds} · {fmt$(ml.side_b.stake)}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-zinc-700">—</span>
+              )}
+            </div>
           </TableCell>
           {/* overround / status — blank */}
           <TableCell />
@@ -376,8 +376,7 @@ export default function MarketsTable() {
               <SortableHead label="Type"       col="market_type"    active={sortCol === "market_type"}    dir={sortDir} onSort={handleSort} className="w-20" />
               <SortableHead label="Line"       col="line"           active={sortCol === "line"}           dir={sortDir} onSort={handleSort} className="w-20" />
               <SortableHead label="Matched"    col="matched_volume" active={sortCol === "matched_volume"} dir={sortDir} onSort={handleSort} className="w-28 text-right" />
-              <SortableHead label="Resting ▲"  col="resting_side_a" active={sortCol === "resting_side_a"} dir={sortDir} onSort={handleSort} className="w-48" />
-              <SortableHead label="Resting ▼"  col="resting_side_b" active={sortCol === "resting_side_b"} dir={sortDir} onSort={handleSort} className="w-32" />
+              <SortableHead label="Resting ▲/▼" col="resting_side_a" active={sortCol === "resting_side_a"} dir={sortDir} onSort={handleSort} className="w-48" />
               <SortableHead label="Overround"  col="overround"      active={sortCol === "overround"}      dir={sortDir} onSort={handleSort} className="w-28" />
               <SortableHead label="Status"     col="status"         active={sortCol === "status"}         dir={sortDir} onSort={handleSort} className="w-28" />
             </TableRow>
@@ -441,8 +440,6 @@ export default function MarketsTable() {
                       {fmt$(market.resting_side_b)}
                     </TableCell>
 
-                    {/* Empty — resting_side_b header column, value shown in prev cell */}
-                    <TableCell />
 
                     <TableCell className="font-mono text-xs">
                       {fmtOverround(market.overround)}
@@ -460,7 +457,7 @@ export default function MarketsTable() {
 
             {filtered.length === 0 && (
               <TableRow className="hover:bg-transparent border-0">
-                <TableCell colSpan={12} className="text-center text-zinc-600 py-12 text-sm">
+                <TableCell colSpan={11} className="text-center text-zinc-600 py-12 text-sm">
                   {markets.length === 0
                     ? "No markets yet"
                     : "No markets match the current filters"}
