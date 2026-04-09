@@ -62,17 +62,38 @@ def _build_market_line_row(ml: dict) -> MarketLineRow:
     )
 
 
+def _american_to_decimal(american: float) -> float:
+    """Convert American odds to decimal odds. Returns 0 for invalid/zero input."""
+    if american >= 100:
+        return 1 + american / 100
+    if american <= -100:
+        return 1 + 100 / abs(american)
+    return 0  # values between -100 and 100 are not valid American odds
+
+
 def _compute_overround(selections: list) -> float | None:
-    """Given top-level selections [[sideA...], [sideB...]], compute overround %."""
+    """Given top-level selections [[sideA...], [sideB...]], compute overround %.
+
+    ProphetX stores odds in American format (e.g. -110, +200).
+    Convert to decimal before computing implied probabilities.
+    """
     side_a = selections[0] if len(selections) > 0 and isinstance(selections[0], list) else []
     side_b = selections[1] if len(selections) > 1 and isinstance(selections[1], list) else []
 
     if not side_a or not side_b:
         return None
 
-    # Best available = highest odds (most generous price to backer)
-    best_a = max((float(s.get("odds") or 0) for s in side_a), default=0)
-    best_b = max((float(s.get("odds") or 0) for s in side_b), default=0)
+    def best_decimal(side: list) -> float:
+        decimals = [
+            _american_to_decimal(float(s.get("odds") or 0))
+            for s in side
+            if s.get("odds") is not None and float(s.get("odds") or 0) != 0
+        ]
+        valid = [d for d in decimals if d > 1]
+        return max(valid, default=0)
+
+    best_a = best_decimal(side_a)
+    best_b = best_decimal(side_b)
 
     if best_a <= 1 or best_b <= 1:
         return None
