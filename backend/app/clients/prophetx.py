@@ -114,6 +114,11 @@ class ProphetXClient(BaseAPIClient):
             return []
 
         data = raw.get("data", raw) if isinstance(raw, dict) else raw
+
+        # Single-event shape: {"data": {"event_id": X, "markets": [...]}}
+        if isinstance(data, dict):
+            data = data.get("markets", [])
+
         if not isinstance(data, list):
             return []
 
