@@ -99,3 +99,65 @@ class ProphetXClient(BaseAPIClient):
         log.info("prophetx_markets_raw", response_type=type(raw).__name__)
         log.debug("prophetx_markets_full_response", response=raw)
         return raw
+
+    async def get_markets_with_selections(self, event_ids: list[str]) -> list[dict]:
+        """Fetch markets with full selection/resting-order data for a batch of events.
+
+        Uses /v2/mm/get_multiple_markets which returns the selections[] field
+        (two arrays of resting orders per side) and market_lines[] (sub-markets
+        at different line values).
+
+        Returns a flat list of market dicts, each with a "_sport_event_id" key
+        added for downstream correlation.
+        """
+        if not event_ids:
+            return []
+        token = await self._ensure_token()
+        # API expects repeated query params: event_ids[]=1&event_ids[]=2...
+        params = [("event_ids[]", eid) for eid in event_ids]
+        raw = await self._get(
+            "/v2/mm/get_multiple_markets",
+            headers={"Authorization": f"Bearer {token}"},
+            params=params,
+        )
+        log.info("prophetx_markets_with_selections", event_count=len(event_ids))
+        log.debug("prophetx_markets_with_selections_raw", response=raw)
+
+        markets: list[dict] = []
+
+        # Normalise response — ProphetX may return:
+        #   {"data": [{"sport_event_id": X, "markets": [...]}, ...]}
+        #   {"data": {"<event_id>": [...markets...], ...}}
+        data = raw.get("data", raw) if isinstance(raw, dict) else raw
+
+        if isinstance(data, list):
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                event_id = str(
+                    item.get("sport_event_id")
+                    or item.get("event_id")
+                    or item.get("id")
+                    or ""
+                )
+                event_markets = item.get("markets", [])
+                if not isinstance(event_markets, list):
+                    # Item itself might be a market dict
+                    if "name" in item:
+                        item["_sport_event_id"] = event_id
+                        markets.append(item)
+                    continue
+                for m in event_markets:
+                    if isinstance(m, dict):
+                        m["_sport_event_id"] = event_id
+                        markets.append(m)
+
+        elif isinstance(data, dict):
+            for event_id, event_markets in data.items():
+                if isinstance(event_markets, list):
+                    for m in event_markets:
+                        if isinstance(m, dict):
+                            m["_sport_event_id"] = str(event_id)
+                            markets.append(m)
+
+        return markets
